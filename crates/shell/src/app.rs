@@ -244,6 +244,11 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
 
+/// The names of the apps that share a program with others, for `tasks::match_window`.
+fn shared(apps: &[os::apps::App]) -> Vec<&str> {
+    apps.iter().map(|a| if a.shared { a.name.as_str() } else { "" }).collect()
+}
+
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
@@ -1382,7 +1387,8 @@ impl App {
     fn mend_pins(&mut self) {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-        let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
+        let shared = shared(&st.apps);
+        let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps, &shared);
         let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
         st.taskbar_pins = mend(&st.taskbar_pins);
         self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
@@ -1393,10 +1399,12 @@ impl App {
         let list = self.lister.list();
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        let shared = shared(&st.apps);
         let mut owner = HashMap::new();
         for w in &list {
+            let was = st.owner.get(&w.hwnd).map_or("", |o| o);
             let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
-            let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
+            let app = || smooth_core::tasks::match_window(&w.aumid, &w.exe, &w.title, was, &apps, &shared).map(|i| st.apps[i].id.clone());
             let id = own.or_else(app).unwrap_or_else(|| {
                 // A pinned program that is not in the app list goes by its path.
                 if !w.exe.is_empty() {
