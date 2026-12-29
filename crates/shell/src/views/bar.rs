@@ -1724,6 +1724,7 @@ mod tests {
     #[test]
     fn the_pill_keeps_its_width_while_the_volume_is_turned() {
         use super::*;
+        use smooth_core::feeds::{Sky, Weather};
         let gfx = smooth_compose::Gfx::fonts().unwrap();
         let mut st = State::new(Default::default(), plain());
         let wide = |st: &State| size(st, &gfx, crate::ui::tests::screen(1080.0), Island::Pill).0;
@@ -1739,6 +1740,11 @@ mod tests {
         for rest in [AtRest::Greeting, AtRest::Date, AtRest::Dot] {
             st.cfg.pill.at_rest = rest;
             check(&mut st, &format!("{rest:?}"));
+        }
+        st.cfg.pill.at_rest = AtRest::Weather;
+        for sky in [Sky::Fog, Sky::Clear, Sky::Partly] {
+            st.weather = Some(Weather { at: (Date::new(2026, 5, 14), 989), temp: -7.0, feels: -9.0, wind: 14.0, humidity: 62.0, sky, day: true, air: None, hours: vec![], days: vec![] });
+            check(&mut st, &format!("{sky:?}"));
         }
         st.cfg.pill.at_rest = AtRest::Words;
         for name in ["Hi", "Ada", "Back at two", "A name that takes a good deal more room"] {
