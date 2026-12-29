@@ -369,12 +369,28 @@ impl Lens {
     pub fn attach(&self, v: &Visual, reach: f32, max: f32, down: bool) -> Result<()> {
         let c = v.Compositor()?;
         let d = if down { 'Y' } else { 'X' };
-        let near = format!("Max(0, 1 - Abs(this.Target.Offset.{d} + this.Target.Size.{d} / 2 - l.x) / r)");
-        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
+        let grown = format!("1 + m * {}", Self::part(&format!("this.Target.Offset.{d} + this.Target.Size.{d} / 2")));
+        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3({grown}, {grown}, 1)")))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
         e.SetScalarParameter(h!("r"), reach)?;
         e.SetScalarParameter(h!("m"), max - 1.0)?;
         v.StartAnimation(h!("Scale"), &e)
+    }
+    /// Let a visual that stands at `from` move up to `by` further, together with an icon centred at `x` that grows.
+    pub fn carry(&self, v: &Visual, from: (f32, f32), x: f32, reach: f32, by: (f32, f32)) -> Result<()> {
+        let part = Self::part("x");
+        let e = v.Compositor()?.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(from.X + by.X * {part}, from.Y + by.Y * {part}, 0)")))?;
+        e.SetReferenceParameter(h!("l"), &self.props)?;
+        e.SetVector2Parameter(h!("from"), v2(from.0, from.1))?;
+        e.SetVector2Parameter(h!("by"), v2(by.0, by.1))?;
+        e.SetScalarParameter(h!("x"), x)?;
+        e.SetScalarParameter(h!("r"), reach)?;
+        v.StartAnimation(h!("Offset"), &e)
+    }
+    /// How much of its growth an icon centred at `x` has: 1 under the pointer, 0 where that is out of reach.
+    fn part(x: &str) -> String {
+        let near = format!("Max(0, 1 - Abs({x} - l.x) / r)");
+        format!("l.k * {near} * {near} * (3 - 2 * {near})")
     }
     pub fn follow(&self, x: f32) -> Result<()> {
         self.props.InsertScalar(h!("x"), x)
