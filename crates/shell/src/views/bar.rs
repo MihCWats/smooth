@@ -1217,14 +1217,17 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
-    let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
+    let level = matches!(now, Pill::Volume | Pill::Light);
+    // From an upright bar it comes out over the windows, where nobody has a place to keep.
+    let free = level && st.pill_lies(ctx.monitor);
+    let wide = if !free && (level || matches!(now, Pill::Keyboard | Pill::Hint)) {
         let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
     } else {
         0.0
     };
-    let small = matches!(now, Pill::Volume | Pill::Light) && wide - 46.0 - behind(f) < LINE;
+    let small = level && !free && wide - 46.0 - behind(f) < LINE;
     // Where there was nothing, it has to come out anyway.
     if small && !(st.cfg.pill.at_rest == AtRest::Nothing && st.pill_below(ctx.monitor) == Pill::Idle) {
         let side = (wide - PILL_H).max(0.0) / 2.0;

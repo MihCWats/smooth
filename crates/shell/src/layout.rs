@@ -649,6 +649,8 @@ mod tests {
                     spread(&mut st);
                     st.cfg.bar.put(Island::Pill, Some(place));
                     st.cfg.bar.edge = edge;
+                    // Whatever little it says at rest.
+                    st.cfg.pill.at_rest = AtRest::Dot;
                     let rest = islands(&st, &sh, &mut ctx, None);
                     st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
                     let told = islands(&st, &sh, &mut ctx, None);
