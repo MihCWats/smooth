@@ -617,7 +617,10 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
             let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.tip = st.cfg.bar.labels.then(|| name.clone());
+            let copied = st.copied(t);
+            let far = copied.map(smooth_core::i18n::percent);
+            s.tip = st.cfg.bar.labels.then(|| far.as_ref().map_or(name.clone(), |p| format!("{name} · {p}")));
+            s.detail = far.unwrap_or_default();
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
             let (icon, dot) = places(r, icon, st.cfg.bar.edge);
@@ -627,21 +630,30 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
-                let w = if on {
+                let w = if let Some(p) = copied {
+                    // The dot grows along a line below it. It comes first, since each goes beneath the ones before.
+                    (icon.w * p as f32 / 100.0).max(4.0)
+                } else if on {
                     16.0
                 } else if t.windows.len() > 1 {
                     9.0
                 } else {
                     4.0
                 };
-                let col = if alert {
+                let col = if copied.is_some() {
+                    c.accent
+                } else if alert {
                     c.warn
                 } else if on {
                     c.accent
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, dot, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                let x = if copied.is_some() { icon.x } else { r.cx() - w / 2.0 };
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(x, dot, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                if copied.is_some() {
+                    ui.out.sprites.push(Sprite { key: format!("line:{}", t.id), r: rect(icon.x, dot, icon.w, 3.4), draw: Drawn::Dot(c.faint.alpha(c.faint.a * 0.6)), magnify: false });
+                }
             }
         });
     }

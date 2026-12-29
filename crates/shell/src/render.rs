@@ -103,6 +103,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-copy" => {
+            let first = *st.tasks.iter().find_map(|t| t.windows.first())?;
+            st.copying.insert(first, 62);
+            return Some(vec![]);
+        }
         "bar-strip" | "bar-windows-strip" => {
             pick(st, name.strip_suffix("-strip")?);
             st.cfg.bar.backing = Backing::Always;
@@ -503,7 +508,8 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);
         }
-        for s in &out.sprites {
+        // As on the screen, where a dot goes beneath those before it.
+        for s in out.sprites.iter().rev() {
             draw_sprite(p, &st.pal, &s.draw, s.r);
         }
         if let Some((r, c)) = out.wave {

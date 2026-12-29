@@ -22,8 +22,8 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keyboard, keys, media, net, notify, power, taskbar, tray, util, wins};
-use std::collections::HashMap;
+use smooth_platform::{audio, copies, keyboard, keys, media, net, notify, power, taskbar, tray, util, wins};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -330,6 +330,8 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Windows with several copies in them, which are looked into.
+    copies: HashSet<isize>,
     quit: bool,
 }
 
@@ -462,6 +464,7 @@ impl App {
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            copies: HashSet::new(),
             quit: false,
         };
         a.tidy();
@@ -1462,6 +1465,18 @@ impl App {
                 self.mend_pins();
                 self.windows();
             }
+            Msg::Progress(h, Some(percent)) => {
+                if st.copying.insert(h, percent) != Some(percent) {
+                    self.dirty |= topic::APPS;
+                }
+            }
+            Msg::Progress(h, None) => {
+                // Now the title says it, or the window is gone. If neither, there was no way to look into it.
+                if smooth_core::tasks::done(&wins::title(h)).is_some() || !copies::is_one(h) {
+                    self.copies.remove(&h);
+                    self.after(Tick::Windows, 40);
+                }
+            }
             Msg::Name(exe, name) => {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
@@ -1865,6 +1880,17 @@ impl App {
         if tasks != st.tasks || list != st.wins {
             self.dirty |= topic::APPS;
         }
+        let mut copying = HashMap::new();
+        for w in list.iter().filter(|w| copies::is_one(w.hwnd)) {
+            let told = smooth_core::tasks::done(&w.title);
+            if told.is_none() && self.copies.insert(w.hwnd) {
+                jobs::copies(&self.link, w.hwnd);
+            }
+            if let Some(p) = told.or(st.copying.get(&w.hwnd).copied()) {
+                copying.insert(w.hwnd, p);
+            }
+        }
+        st.copying = copying;
         if left_out != st.left_out {
             // The settings list them.
             st.left_out = left_out;

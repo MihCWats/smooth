@@ -406,6 +406,8 @@ pub struct State {
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
+    /// Windows that copy, move or delete files, and how far each is in per cent.
+    pub copying: HashMap<isize, u8>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     /// Apps with windows that ask to be left out, and why. Those that are shown all the same are among them.
@@ -562,6 +564,7 @@ impl State {
             user: String::new(),
             apps: vec![],
             wins: vec![],
+            copying: HashMap::new(),
             owner: Default::default(),
             left_out: vec![],
             names: Default::default(),
@@ -784,6 +787,10 @@ impl State {
         } else {
             own
         }
+    }
+    /// How far the files are that an app copies; of several the one that will take longest.
+    pub fn copied(&self, t: &Task) -> Option<u8> {
+        t.windows.iter().filter_map(|h| self.copying.get(h)).min().copied()
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
@@ -1042,6 +1049,13 @@ mod tests {
         assert!(st.pill() == Pill::Timer);
         st.song_until = Some(Instant::now() + Duration::from_secs(9));
         assert!(st.pill() == Pill::Media);
+    }
+    #[test]
+    fn an_app_shows_the_copy_that_will_take_longest() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.copying = [(2, 98), (3, 12), (9, 5)].into();
+        let task = |windows| Task { id: "a".into(), windows, pinned: false };
+        assert_eq!((st.copied(&task(vec![1, 2, 3])), st.copied(&task(vec![1, 2])), st.copied(&task(vec![1]))), (Some(12), Some(98), None));
     }
     #[test]
     fn a_holiday_lasts_all_day() {

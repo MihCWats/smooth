@@ -51,6 +51,8 @@ pub enum Msg {
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
+    /// How far the last of several copies in a window is, or that nobody looks after it any more.
+    Progress(isize, Option<u8>),
     /// Windows is in Xbox mode, or no longer.
     Xbox(bool),
     Keyboard(os::keyboard::Now),
@@ -324,6 +326,13 @@ pub fn describe(link: &Link, exe: String) {
     thread("name", move || {
         let name = os::wins::describe(&exe);
         link.send(Msg::Name(exe, name));
+    });
+}
+pub fn copies(link: &Link, window: isize) {
+    let link = link.clone();
+    thread("copies", move || {
+        os::copies::follow(window, |percent| link.send(Msg::Progress(window, Some(percent))));
+        link.send(Msg::Progress(window, None));
     });
 }
 pub fn recent(link: &Link) {

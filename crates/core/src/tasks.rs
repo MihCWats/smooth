@@ -212,6 +212,16 @@ pub fn media_app(source: &str, apps: &[(&str, &str)]) -> Option<usize> {
     apps.iter().filter(|a| of_source(a)).all(|a| a.1.eq_ignore_ascii_case(apps[first].1)).then_some(first)
 }
 
+/// How far something is, from the per cent it says: "98% complete", "%98 tamamlandı", "98 % hotovo". The last one counts, as
+/// the names of folders come before it.
+pub fn done(text: &str) -> Option<u8> {
+    let (before, after) = text.rsplit_once('%')?;
+    let digit = |c: char| c.is_ascii_digit();
+    let before = before.trim_end();
+    let numbers = [&before[before.trim_end_matches(digit).len()..], &after[..after.len() - after.trim_start_matches(digit).len()]];
+    numbers.iter().find_map(|n| n.parse().ok()).filter(|n| *n <= 100)
+}
+
 /// Something pinned to the Windows taskbar.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shortcut {
@@ -487,6 +497,17 @@ mod tests {
         assert_eq!(media_app("", &[("a", "")]), None);
         assert_eq!(media_app("Spotify.exe", &[spotify, ("Shortcut", spotify.1)]), Some(0));
         assert_eq!(media_app("Spotify.exe", &[spotify, ("Copy", r"D:\Old\Spotify.exe")]), None);
+    }
+
+    #[test]
+    fn how_far_a_copy_is() {
+        for t in ["98% complete", "98 % hotovo", "98\u{a0}% terminé", "%98 tamamlandı", "Paused - 98% complete", "已完成98%", "Copying 7 items from 50% off to D - 98% complete"] {
+            assert_eq!(done(t), Some(98), "{t}");
+        }
+        assert_eq!((done("0% complete"), done("100% complete")), (Some(0), Some(100)));
+        for t in ["1 Interrupted Action", "3 Running Actions", "Replace or Skip Files", "Calculating...", "%", "", "980% complete", "7.5"] {
+            assert_eq!(done(t), None, "{t}");
+        }
     }
 
     #[test]
