@@ -65,6 +65,15 @@ fn pin_key(r: &Request, by_guid: bool) -> String {
     tray_key(&format!("class:{}", String::from_utf16_lossy(&name[..len as usize])), r.uid)
 }
 
+/// If another live icon already uses `base`, pick the lowest free slot (`<base>#2`, `<base>#3`, …)
+/// so multiple icons from the same program can be pinned, hidden and ordered separately.
+fn unique_pin_key(list: &[Icon], base: String) -> String {
+    if !list.iter().any(|i| i.pin_key == base) {
+        return base;
+    }
+    (2u32..).map(|n| format!("{base}#{n}")).find(|k| !list.iter().any(|i| i.pin_key == *k)).unwrap()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Icons(Vec<Icon>),
@@ -190,7 +199,7 @@ const DELETE: u32 = 2;
 const SETVERSION: u32 = 4;
 
 /// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
-fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, removed: impl FnOnce(Icon)) -> Option<bool> {
+fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, alive: impl Fn(isize) -> bool, removed: impl FnOnce(Icon)) -> Option<bool> {
     let guid = r.named();
     // A program may have an icon named by GUID and one by number, with the same number in both. Only when a change fits none
     // of them is it for the one whose GUID was left out this time.
@@ -210,7 +219,11 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                 return None;
             }
             let i = at.unwrap_or_else(|| {
-                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid, pin_key: pin_key(r, guid != 0), ..Default::default() });
+                // Drop icons whose window is already gone, so an app that crashes and restarts
+                // before the next 2-second sweep keeps its original pin key instead of getting `#2`.
+                list.retain(|i| alive(i.hwnd));
+                let key = unique_pin_key(list, pin_key(r, guid != 0));
+                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid, pin_key: key, ..Default::default() });
                 list.len() - 1
             });
             let before = list[i].clone();
@@ -247,9 +260,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
 
 /// A program that was running before us sent its icon to Explorer, and may from then on only change it. Such a change can say
 /// all there is to know, and then the icon is taken over.
-fn adopt(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>) -> bool {
+fn adopt(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, alive: impl Fn(isize) -> bool) -> bool {
     let all = NIF_MESSAGE.0 | NIF_ICON.0;
-    r.hwnd != 0 && r.flags & all == all && apply(list, &Request { what: ADD, ..r.clone() }, image, drop) == Some(true)
+    r.hwnd != 0 && r.flags & all == all && apply(list, &Request { what: ADD, ..r.clone() }, image, alive, drop) == Some(true)
 }
 
 /// On TaskbarCreated some programs (e.g. Proton VPN) delete their icon before adding it
@@ -682,7 +695,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
                     let image = |i| image::from_hicon(HICON(i as _));
-                    match apply(&mut host.icons, &r, image, |i| host.restart.remember(&i, window_pid)) {
+                    match apply(&mut host.icons, &r, image, crate::wins::exists, |i| host.restart.remember(&i, window_pid)) {
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
@@ -693,7 +706,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         // may add it in the proper way, with all we cannot learn from a change.
                         None if r.what == MODIFY && through.0 != 0 => {
                             ok = LRESULT(0);
-                            if adopt(&mut host.icons, &r, image) {
+                            if adopt(&mut host.icons, &r, image, crate::wins::exists) {
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
                             if host.asked.again(r.hwnd) {
@@ -1016,7 +1029,7 @@ mod tests {
     #[test]
     fn life_of_an_icon() {
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop);
+        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, |_| true, drop);
         assert_eq!(go(&mut l, wire(MODIFY, 7, 5, "x")), None, "changing an unknown icon fails");
         assert_eq!(go(&mut l, wire(ADD, 7, 5, "Zażółć")), Some(true));
         assert_eq!((l[0].tip.as_str(), l[0].hwnd, l[0].callback), ("Zażółć", -256, 1234));
@@ -1032,13 +1045,13 @@ mod tests {
     #[test]
     fn a_change_that_says_everything_brings_the_icon() {
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, flags| adopt(l, &parse(&wire(MODIFY, 7, flags, "x")).unwrap(), |_| None);
+        let go = |l: &mut Vec<Icon>, flags| adopt(l, &parse(&wire(MODIFY, 7, flags, "x")).unwrap(), |_| None, |_| true);
         assert!(!go(&mut l, NIF_TIP.0 | NIF_MESSAGE.0), "no picture");
         assert!(!go(&mut l, NIF_TIP.0 | NIF_ICON.0), "nobody to tell about clicks");
         assert!(l.is_empty());
         assert!(go(&mut l, 7));
         assert_eq!((l[0].uid, l[0].callback, l[0].tip.as_str()), (7, 1234, "x"));
-        assert_eq!(apply(&mut l, &parse(&wire(ADD, 7, 7, "x")).unwrap(), |_| None, drop), Some(false), "added properly later, it stays one icon");
+        assert_eq!(apply(&mut l, &parse(&wire(ADD, 7, 7, "x")).unwrap(), |_| None, |_| true, drop), Some(false), "added properly later, it stays one icon");
     }
     #[test]
     fn a_click_is_told_in_the_way_that_was_asked_for() {
@@ -1059,7 +1072,7 @@ mod tests {
             b
         };
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop);
+        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, |_| true, drop);
         assert_eq!(go(&mut l, named(ADD, 67296, NIS_HIDDEN.0)), Some(true));
         let key = l[0].pin_key.clone();
         assert_eq!(go(&mut l, named(MODIFY, 0, 0)), Some(true), "it comes out of hiding");
@@ -1073,7 +1086,7 @@ mod tests {
         let mut l = vec![];
         let go = |l: &mut Vec<Icon>, what: u32, guid: u128, tip: &str| {
             let flags = NIF_TIP.0 | if guid != 0 { NIF_GUID.0 } else { 0 };
-            apply(l, &Request { guid, ..parse(&wire(what, 7, flags, tip)).unwrap() }, |_| None, drop)
+            apply(l, &Request { guid, ..parse(&wire(what, 7, flags, tip)).unwrap() }, |_| None, |_| true, drop)
         };
         go(&mut l, ADD, 5, "Named");
         go(&mut l, MODIFY, 0, "Renamed");
@@ -1082,6 +1095,38 @@ mod tests {
         assert_eq!(l.len(), 2);
         go(&mut l, DELETE, 0, "");
         assert_eq!((l.len(), l[0].tip.as_str()), (1, "Renamed"));
+    }
+    #[test]
+    fn icons_from_the_same_app_get_separate_pin_keys() {
+        let mut l = vec![];
+        let req = |what: u32, hwnd: isize, uid: u32, tip: &str| Request { hwnd, ..parse(&wire(what, uid, NIF_TIP.0, tip)).unwrap() };
+        // Large numbers (> 0xFFFF) collapse to `:any`, as with sensor icons on one window.
+        apply(&mut l, &req(ADD, 10, 0x10001, "Main"), |_| None, |_| true, drop);
+        apply(&mut l, &req(ADD, 10, 0x10002, "CPU"), |_| None, |_| true, drop);
+        apply(&mut l, &req(ADD, 10, 0x10003, "GPU"), |_| None, |_| true, drop);
+        let base = l[0].pin_key.clone();
+        assert!(base.ends_with(":any"), "{base}");
+        assert_eq!(l[1].pin_key, format!("{base}#2"));
+        assert_eq!(l[2].pin_key, format!("{base}#3"));
+        // Modifying an icon keeps its key, and removing another does not shift it.
+        apply(&mut l, &req(MODIFY, 10, 0x10002, "CPU 55C"), |_| None, |_| true, drop);
+        apply(&mut l, &req(DELETE, 10, 0x10001, ""), |_| None, |_| true, drop);
+        assert_eq!((l[0].tip.as_str(), l[0].pin_key.as_str()), ("CPU 55C", format!("{base}#2").as_str()));
+        // A new icon reuses the lowest free slot.
+        apply(&mut l, &req(ADD, 10, 0x10004, "Main again"), |_| None, |_| true, drop);
+        assert_eq!(l[2].pin_key, base);
+        // Separate callback windows using the same small number also get separate keys.
+        let mut same_uid = vec![];
+        apply(&mut same_uid, &req(ADD, 20, 1, "Account 1"), |_| None, |_| true, drop);
+        apply(&mut same_uid, &req(ADD, 21, 1, "Account 2"), |_| None, |_| true, drop);
+        assert_ne!(same_uid[0].pin_key, same_uid[1].pin_key);
+        assert_eq!(same_uid[1].pin_key, format!("{}#2", same_uid[0].pin_key));
+        // An app that crashes (no DELETE) and restarts before the 2-second sweep keeps its original key.
+        let mut crashed = vec![];
+        apply(&mut crashed, &req(ADD, 30, 1, "Before crash"), |_| None, |h| h == 30, drop);
+        let original = crashed[0].pin_key.clone();
+        apply(&mut crashed, &req(ADD, 31, 1, "After crash"), |_| None, |h| h == 31, drop);
+        assert_eq!((crashed.len(), crashed[0].hwnd, crashed[0].pin_key.as_str()), (1, 31, original.as_str()));
     }
     #[test]
     fn ask_once_for_an_icon_that_went_to_explorer() {
@@ -1093,7 +1138,7 @@ mod tests {
         delete.hwnd = 0;
         delete.guid = 123;
         // The old bar is gone, but we haven't had a timer tick yet.
-        assert_eq!(apply(&mut list, &delete, |_| None, |i| restart.remember(&i, owner)), Some(true));
+        assert_eq!(apply(&mut list, &delete, |_| None, |_| true, |i| restart.remember(&i, owner)), Some(true));
         assert!(list.is_empty());
         assert_eq!(restart.removed.len(), 1);
         assert!(restart.tick(0, true, &list, owner).is_empty());
@@ -1168,7 +1213,7 @@ mod tests {
         let mut l = vec![];
         let mut go = |what, hicon| {
             let r = Request { hicon, ..parse(&wire(what, 7, NIF_ICON.0, "")).unwrap() };
-            apply(&mut l, &r, |i| (i != 0).then(|| Pixels { w: 1, h: 1, bgra: vec![255; 4] }), drop);
+            apply(&mut l, &r, |i| (i != 0).then(|| Pixels { w: 1, h: 1, bgra: vec![255; 4] }), |_| true, drop);
             (l[0].available(), l[0].image.as_ref().map(|p| p.bgra[0]))
         };
         assert_eq!(go(ADD, 0), (false, None));

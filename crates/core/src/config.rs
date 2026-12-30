@@ -1690,6 +1690,16 @@ mod tests {
         assert_eq!(c.bar.tray_order, ["app:chat:2", "class:Some:Window:any"]);
         assert_eq!(c.bar.tray_hidden, ["app:chat:2", "app:old:any"], "what is pinned is not hidden");
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        // Separate slots for multiple icons from one app stay distinct through parse and save.
+        let multi = Config::parse(
+            r#"[bar]
+            tray_pins = ["app:hwinfo64:any#2", "app:chat:1#2"]
+            tray_order = ["app:hwinfo64:any", "app:hwinfo64:any#2"]
+            tray_hidden = ["app:hwinfo64:any", "app:chat:1"]"#,
+        );
+        assert_eq!(multi.bar.tray_pins, ["app:hwinfo64:any#2", "app:chat:1#2"]);
+        assert_eq!(multi.bar.tray_hidden, ["app:hwinfo64:any", "app:chat:1"]);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&multi).unwrap()), multi);
     }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
