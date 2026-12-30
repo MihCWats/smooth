@@ -309,9 +309,17 @@ impl Restart {
 
 /// While Explorer's window is in front, icons go there and never reach us. Afterwards the programs without an
 /// icon here are asked again. Those that have one are left alone: they would take it away and add it again.
-fn without_icon(windows: impl IntoIterator<Item = isize>, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
-    let known: Vec<u32> = icons.iter().map(|i| pid(i.hwnd)).chain([std::process::id()]).collect();
-    windows.into_iter().filter(|w| !known.contains(&pid(*w))).collect()
+fn without_icon(windows: impl IntoIterator<Item = isize>, icons: &[Icon], who: impl Fn(isize) -> (u32, isize)) -> Vec<isize> {
+    let known: Vec<_> = icons.iter().map(|i| who(i.hwnd)).chain([(std::process::id(), 0)]).collect();
+    windows.into_iter().filter(|w| !known.contains(&who(*w))).collect()
+}
+/// Who answers for the icon of a window: its program. Only the windows of Explorer know nothing of each other, such as those
+/// for Bluetooth and the volume, so there each answers for itself.
+fn who(explorer: u32, pid: impl Fn(isize) -> u32) -> impl Fn(isize) -> (u32, isize) {
+    move |w| match pid(w) {
+        p if p == explorer => (p, w),
+        p => (p, 0),
+    }
 }
 
 /// How often each window was asked for its icon. Most programs never had one, so there has to be an end to it. What is new
@@ -328,10 +336,10 @@ impl Asked {
         more
     }
     /// `windows` are all there are; the others are forgotten.
-    fn missing(&mut self, windows: Vec<isize>, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
+    fn missing(&mut self, windows: Vec<isize>, icons: &[Icon], who: impl Fn(isize) -> (u32, isize)) -> Vec<isize> {
         let there: HashSet<isize> = windows.iter().copied().collect();
         self.0.retain(|w, _| there.contains(w));
-        without_icon(windows, icons, pid).into_iter().filter(|w| self.again(*w)).collect()
+        without_icon(windows, icons, who).into_iter().filter(|w| self.again(*w)).collect()
     }
 }
 
@@ -375,6 +383,13 @@ struct Host {
     asked: Asked,
     /// How many of `CALLS` are over.
     calls: usize,
+}
+impl Host {
+    /// The windows to be asked for their icon once more.
+    fn missing(&mut self) -> Vec<isize> {
+        let explorer = explorer().map_or(0, crate::wins::pid);
+        self.asked.missing(owners(), &self.icons, who(explorer, window_pid))
+    }
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -634,8 +649,7 @@ const CALLS: [u32; 3] = [3, 12, 40];
 /// Somebody looks at the icons, and one may be missing.
 const LOOK: usize = 3;
 
-/// Windows of other programs that may have an icon. Many keep it in a window that only takes messages, which no broadcast
-/// reaches. Explorer has none that we would miss.
+/// Windows that may have an icon. Many programs keep it in one that only takes messages, which no broadcast reaches.
 fn owners() -> Vec<isize> {
     let mut all = crate::wins::all();
     let mut last = None;
@@ -647,8 +661,7 @@ fn owners() -> Vec<isize> {
             break;
         }
     }
-    let shell = explorer().map(crate::wins::pid);
-    all.into_iter().filter(|h| Some(crate::wins::pid(*h)) != shell).map(id).collect()
+    all.into_iter().map(id).collect()
 }
 /// Ask programs to add their icon again. Posted, so one that hangs cannot hold us up.
 fn call(owners: Vec<isize>) {
@@ -716,7 +729,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 ok
             }
             WM_TIMER if w.0 == CALL => {
-                let windows = owners();
                 let ask = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
                     host.calls += 1;
@@ -724,14 +736,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         Some(s) => SetTimer(Some(h), CALL, s * 1000, None) != 0,
                         None => KillTimer(Some(h), CALL).is_ok(),
                     };
-                    Some(host.asked.missing(windows, &host.icons, window_pid))
+                    Some(host.missing())
                 });
                 call(ask.unwrap_or_default());
                 LRESULT(0)
             }
             WM_TIMER if w.0 == LOOK => {
-                let windows = owners();
-                call(HOST.with_borrow_mut(|host| host.as_mut().map(|host| host.asked.missing(windows, &host.icons, window_pid))).unwrap_or_default());
+                call(HOST.with_borrow_mut(|host| host.as_mut().map(Host::missing)).unwrap_or_default());
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -762,7 +773,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
                     if back {
-                        let more = host.asked.missing(owners(), &host.icons, window_pid);
+                        let more = host.missing();
                         ask.extend(more.into_iter().filter(|w| !ask.contains(w)).collect::<Vec<_>>());
                     }
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
@@ -1113,14 +1124,15 @@ mod tests {
             3 | 4 => 8,
             _ => std::process::id(),
         };
-        let icon = Icon { hwnd: 2, ..Default::default() };
-        assert_eq!(without_icon(1..=5, &[icon], owner), [3, 4]);
-        assert_eq!(without_icon(1..=5, &[], owner), [1, 2, 3, 4]);
+        let icons = [Icon { hwnd: 2, ..Default::default() }];
+        assert_eq!(without_icon(1..=5, &icons, who(0, owner)), [3, 4]);
+        assert_eq!(without_icon(1..=5, &[], who(0, owner)), [1, 2, 3, 4]);
+        assert_eq!(without_icon(1..=5, &icons, who(7, owner)), [1, 3, 4], "in Explorer, the icon of one window says nothing about another");
     }
     #[test]
     fn nobody_is_asked_for_an_icon_forever() {
         let mut asked = Asked::default();
-        let owner = |h| h as u32 + 1_000_000;
+        let owner = |h| (h as u32 + 1_000_000, 0);
         for _ in 0..TRIES {
             assert_eq!(asked.missing(vec![1, 2], &[], owner), [1, 2]);
         }
