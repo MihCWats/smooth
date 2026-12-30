@@ -1167,7 +1167,7 @@ fn keys(l: &mut List) {
         l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
     }
     if st.can_raise {
-        l.warn = cfg.general.admin_keys && !st.over_admin;
+        l.warn = cfg.general.admin_keys && !st.over_admin && !st.asking;
         let sub = if l.warn { tr("Not running. Switch it off and on to be asked again") } else { tr("Starts a small helper as administrator. Windows asks at every start") };
         l.toggle(tr("Shortcuts over admin apps"), sub, cfg.general.admin_keys, |c| c.general.admin_keys ^= true);
     }

@@ -1332,10 +1332,11 @@ impl App {
                 self.save_now();
             }
             Ev::Call(Call::Quit) => self.quit(),
+            Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Helper(h, pid) if self.helper.is_none() && self.wants_helper() && crate::helper::valid(h, pid) => {
                 keys::stop();
                 self.helper = Some(h);
-                self.st.over_admin = true;
+                (self.st.over_admin, self.st.asking) = (true, false);
                 self.dirty |= topic::VIEW;
                 self.take_keys();
             }
@@ -1348,7 +1349,6 @@ impl App {
                 }
                 self.key(k);
             }
-            Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
@@ -1708,7 +1708,13 @@ impl App {
                 self.dirty |= topic::APPS;
             }
             Msg::NotSaved(p) => self.not_saved(&p),
-            Msg::NoHelper => self.set(|c| c.general.admin_keys = false),
+            Msg::NoHelper(switched) => {
+                self.st.asking = false;
+                self.dirty |= topic::VIEW;
+                if switched {
+                    self.set(|c| c.general.admin_keys = false);
+                }
+            }
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
@@ -2285,11 +2291,8 @@ impl App {
         match self.helper {
             None if self.wants_helper() => {
                 let link = self.link.clone();
-                crate::helper::begin(move || {
-                    if switched {
-                        link.send(Msg::NoHelper);
-                    }
-                });
+                self.st.asking = true;
+                crate::helper::begin(move || link.send(Msg::NoHelper(switched)));
             }
             Some(h) if !self.wants_helper() => {
                 crate::helper::end(h);
