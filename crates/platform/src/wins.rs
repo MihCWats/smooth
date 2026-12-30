@@ -562,6 +562,18 @@ pub fn elevated(pid: u32) -> bool {
         !ok || e.TokenIsElevated != 0
     }
 }
+/// Whether the user is an administrator and Windows would give us those rights after asking. With an account that is none it would
+/// ask for the password of another one, and we would run as that.
+pub fn could_raise() -> bool {
+    use windows::Win32::Security::*;
+    unsafe {
+        let (mut t, mut kind, mut n) = (HANDLE::default(), TOKEN_ELEVATION_TYPE::default(), 0);
+        let ok = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).is_ok()
+            && GetTokenInformation(t, TokenElevationType, Some(&mut kind as *mut _ as _), size_of::<TOKEN_ELEVATION_TYPE>() as u32, &mut n).is_ok();
+        let _ = CloseHandle(t);
+        ok && kind == TokenElevationTypeLimited
+    }
+}
 
 /// `exclusive`: Windows says that this window has the screen to itself. Asked only when the frame says otherwise.
 fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT, q: RECT, exclusive: impl FnOnce() -> bool) -> bool {

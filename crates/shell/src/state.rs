@@ -789,6 +789,10 @@ pub struct State {
     pub told_on: Option<isize>,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Whether Windows would give us the rights of an administrator after asking.
+    pub can_raise: bool,
+    /// The shortcuts are heard over programs with those rights, too.
+    pub over_admin: bool,
     /// This is the copy that `--install` made.
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
@@ -970,6 +974,8 @@ impl State {
             told_on: None,
             claude_ready: false,
             autostart: false,
+            can_raise: false,
+            over_admin: false,
             installed: false,
             settings_at: (0.0, 0.0),
         }

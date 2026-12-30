@@ -1854,6 +1854,7 @@ impl App {
                 }
             }
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
+            Key::Snip => keys::mark_snip(),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
                 let to = self.st.switch.get(self.st.selected).copied();
@@ -1877,7 +1878,10 @@ impl App {
                 }
                 return;
             }
-            VK_S if shift => "ms-screenclip:".into(),
+            VK_S if shift => {
+                keys::mark_snip();
+                "ms-screenclip:".into()
+            }
             VK_G => "ms-gamebar:".into(),
             VK_I => "ms-settings:".into(),
             VK_P => util::system("DisplaySwitch.exe"),
@@ -1935,6 +1939,9 @@ impl App {
     pub fn clear_switch(&mut self) {
         self.cancel(Tick::Switcher);
         keys::SWITCHING.store(false, Relaxed);
+        if let Some(h) = self.helper {
+            crate::helper::switched(h, std::mem::take(&mut self.switch_no));
+        }
         self.st.switch.clear();
         self.st.pointed = None;
         self.switch_all.clear();

@@ -430,6 +430,24 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
+/// Start this program once more as administrator. Windows asks first. With no window of ours in front that question would wait
+/// minimized, so there is one as small as can be. `false` if the answer was no.
+pub fn run_raised(args: &str) -> bool {
+    let exe = std::env::current_exe().unwrap_or_default();
+    unsafe {
+        let (x, y) = (GetSystemMetrics(SM_CXSCREEN) / 2, GetSystemMetrics(SM_CYSCREEN) / 2);
+        let ours = crate::wins::pid(GetForegroundWindow()) == GetCurrentProcessId();
+        let front = if ours { None } else { CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), None, WS_POPUP | WS_VISIBLE, x, y, 1, 1, None, None, None, None).ok() };
+        if let Some(h) = front {
+            let _ = SetForegroundWindow(h);
+        }
+        let done = run(&exe.to_string_lossy(), args, true);
+        if let Some(h) = front {
+            let _ = DestroyWindow(h);
+        }
+        done
+    }
+}
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
