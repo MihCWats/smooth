@@ -586,7 +586,7 @@ impl App {
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
-        a.call_helper();
+        a.call_helper(false);
         // Everything else arrives while the bar is already there.
         a.banners();
         wins::watch(a.link.post(Msg::Windows));
@@ -1708,6 +1708,7 @@ impl App {
                 self.dirty |= topic::APPS;
             }
             Msg::NotSaved(p) => self.not_saved(&p),
+            Msg::NoHelper => self.set(|c| c.general.admin_keys = false),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
@@ -2278,10 +2279,18 @@ impl App {
     fn wants_helper(&self) -> bool {
         self.st.cfg.general.admin_keys && self.st.can_raise && !self.run.trial && !self.run.hands_off
     }
-    /// Start the copy that hears the keys over programs of an administrator, or end it.
-    fn call_helper(&mut self) {
+    /// Start the copy that hears the keys over programs of an administrator, or end it. A no to Windows takes back what was just
+    /// `switched` on. At the start the switch stays, or one question missed would turn it off for good.
+    fn call_helper(&mut self, switched: bool) {
         match self.helper {
-            None if self.wants_helper() => crate::helper::begin(),
+            None if self.wants_helper() => {
+                let link = self.link.clone();
+                crate::helper::begin(move || {
+                    if switched {
+                        link.send(Msg::NoHelper);
+                    }
+                });
+            }
             Some(h) if !self.wants_helper() => {
                 crate::helper::end(h);
                 self.without_helper();
@@ -3585,7 +3594,7 @@ impl App {
             self.take_keys();
         }
         if was.general.admin_keys != now.general.admin_keys {
-            self.call_helper();
+            self.call_helper(true);
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

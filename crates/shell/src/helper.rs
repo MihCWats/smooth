@@ -42,13 +42,16 @@ pub fn heard(m: u32, w: WPARAM, l: LPARAM) -> bool {
 pub fn valid(h: isize, pid: u32) -> bool {
     pid != 0 && wins::pid(hwnd(h)) == pid && wins::elevated(pid)
 }
-/// Start it, unless Windows is still asking. That takes as long as the user does.
-pub fn begin() {
+/// Start it, unless Windows is still asking. That takes as long as the user does, and `refused` hears of a no.
+pub fn begin(refused: impl FnOnce() + Send + 'static) {
     static ASKING: AtomicBool = AtomicBool::new(false);
     if !ASKING.swap(true, Relaxed) {
-        util::thread("helper", || {
-            util::run_raised(&format!("--keys {}", std::process::id()));
+        util::thread("helper", move || {
+            let started = util::run_raised(&format!("--keys {}", std::process::id()));
             ASKING.store(false, Relaxed);
+            if !started {
+                refused();
+            }
         });
     }
 }

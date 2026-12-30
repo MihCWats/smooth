@@ -62,6 +62,8 @@ pub enum Msg {
     InUse(os::privacy::InUse),
     /// Windows is in Xbox mode, or no longer.
     Xbox(bool),
+    /// The user switched the helper for the keys on, and said no when Windows asked.
+    NoHelper,
     Keyboard(os::keyboard::Now),
     Desks(os::desks::Desks),
     Notes(os::notify::Event),
