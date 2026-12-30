@@ -458,6 +458,7 @@ impl App {
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         st.can_raise = wins::could_raise();
+        st.over_admin = wins::elevated(std::process::id());
         st.installed = crate::install::installed();
         media::quiet(&st.cfg.pill.quiet);
         let to = Services {
@@ -1341,7 +1342,10 @@ impl App {
                 self.take_keys();
             }
             // Switched off while Windows was still asking.
-            Ev::Helper(h, _) => crate::helper::end(h),
+            Ev::Helper(h, _) => {
+                self.st.asking = false;
+                crate::helper::end(h);
+            }
             Ev::Pressed(k, switch) => {
                 if switch > 0 {
                     self.switch_no = switch;
